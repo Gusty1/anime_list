@@ -97,7 +97,7 @@ void main() {
   setUpAll(() async {
     final font = File(
       '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
-      'material_fonts/roboto-regular.ttf',
+      'material_fonts/Roboto-Regular.ttf',
     ).readAsBytesSync();
     await (FontLoader(_realRoboto)
           ..addFont(Future.value(ByteData.sublistView(font))))

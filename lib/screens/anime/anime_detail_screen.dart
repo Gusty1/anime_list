@@ -15,7 +15,7 @@ import 'package:anime_list/widgets/app_loading_indicator.dart';
 import 'package:anime_list/utils/logger.dart';
 import 'package:anime_list/widgets/favorite/toggle_favorite.dart';
 import 'package:anime_list/widgets/toast_utils.dart';
-import 'package:anime_list/utils/image_save_utils.dart';
+import 'package:anime_list/widgets/anime/image_save_utils.dart';
 
 /// 動畫詳細資訊頁面
 ///

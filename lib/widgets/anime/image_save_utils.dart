@@ -3,7 +3,9 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:image_gallery_saver_plus/image_gallery_saver_plus.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+
 import 'dart:typed_data';
+
 import 'package:anime_list/utils/logger.dart';
 import 'package:anime_list/widgets/toast_utils.dart';
 
