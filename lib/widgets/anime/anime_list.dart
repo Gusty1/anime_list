@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:anime_list/models/anime_item.dart';
 import 'package:anime_list/widgets/anime/anime_card.dart';
 
@@ -18,13 +18,19 @@ class AnimeList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 8.0),
+      // 沒有底部列的頁面會延伸到系統導航列下方，底部要多留導航列的高度
+      padding: EdgeInsets.fromLTRB(
+        8.0,
+        4.0,
+        8.0,
+        4.0 + MediaQuery.paddingOf(context).bottom,
+      ),
       itemCount: animeList.length,
       itemBuilder: (context, index) {
         final item = animeList[index];
         // 動畫卡片
         return AnimeCard(
-          key: ValueKey(item.name),
+          key: ValueKey(item.key),
           animeItem: item,
           isFavoriteView: isFavoriteView,
         );

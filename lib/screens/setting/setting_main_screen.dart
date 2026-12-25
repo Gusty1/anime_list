@@ -1,14 +1,14 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/gestures.dart';
 import 'package:anime_list/constants.dart';
-import 'package:anime_list/providers/anime_database_provider.dart';
+import 'package:anime_list/providers/app_update_provider.dart';
 import 'package:anime_list/providers/favorite_provider.dart';
 import 'package:anime_list/providers/theme_provider.dart';
+import 'package:anime_list/services/app_update_service.dart';
 import 'package:anime_list/widgets/toast_utils.dart';
-import 'package:in_app_update_flutter/in_app_update_flutter.dart';
 
 /// 設定頁面
 ///
@@ -51,70 +51,23 @@ class _SettingMainScreenState extends ConsumerState<SettingMainScreen> {
     }
   }
 
-  /// 手動檢查更新（Google Play Flexible 模式）
+  /// 手動檢查更新，並告知使用者結果
   Future<void> _checkUpdate() async {
     if (_isCheckingUpdate || !mounted) return;
 
     setState(() => _isCheckingUpdate = true);
-
-    try {
-      final updater = InAppUpdateFlutter();
-      final updateInfo = await updater.checkUpdateAndroid();
-      if (!mounted) return;
-
-      if (updateInfo.updateAvailability == UpdateAvailabilityAndroid.updateAvailable) {
-        await updater.startFlexibleUpdateAndroid();
-        // 等待下載完成後提示安裝
-        if (mounted) await _waitForDownloadAndPrompt(updater);
-      } else {
-        ToastUtils.showShortToast(context, '已是最新版本 ✓');
-      }
-    } catch (_) {
-      // 非 Google Play 環境（模擬器、開發機）或網路問題，靜默忽略
-    } finally {
-      if (mounted) setState(() => _isCheckingUpdate = false);
-    }
-  }
-
-  /// 監聽 Flexible Update 下載狀態，下載完成後提示使用者重啟安裝
-  Future<void> _waitForDownloadAndPrompt(InAppUpdateFlutter updater) async {
-    await for (final state in updater.installStateStreamAndroid) {
-      if (!mounted) return;
-      if (state.status == InstallStatusAndroid.downloaded) {
-        _showInstallPrompt(updater);
-        return;
-      }
-      if (state.status == InstallStatusAndroid.failed ||
-          state.status == InstallStatusAndroid.canceled) {
-        return;
-      }
-    }
-  }
-
-  /// 顯示「更新已下載，立即重啟安裝」的提示 Dialog
-  void _showInstallPrompt(InAppUpdateFlutter updater) {
+    final status = await ref.read(appUpdateServiceProvider).downloadUpdate();
     if (!mounted) return;
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('更新已下載完成'),
-        content: const Text('重啟 App 即可完成安裝，現在重啟嗎？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('稍後'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.of(dialogContext).pop();
-              await updater.completeUpdateAndroid();
-            },
-            child: const Text('立即重啟'),
-          ),
-        ],
-      ),
-    );
+    setState(() => _isCheckingUpdate = false);
+
+    switch (status) {
+      case AppUpdateStatus.upToDate:
+        ToastUtils.showShortToast(context, '已是最新版本 ✓');
+      case AppUpdateStatus.failed:
+        ToastUtils.showShortToastError(context, '檢查更新失敗，請稍後再試');
+      case AppUpdateStatus.downloaded || AppUpdateStatus.canceled:
+        break;
+    }
   }
 
   /// 顯示清除資料確認對話框
@@ -133,11 +86,10 @@ class _SettingMainScreenState extends ConsumerState<SettingMainScreen> {
             FilledButton(
               style: FilledButton.styleFrom(
                 backgroundColor: Theme.of(context).colorScheme.error,
+                foregroundColor: Theme.of(context).colorScheme.onError,
               ),
               onPressed: () async {
-                final dbService = ref.read(animeDatabaseServiceProvider);
-                await dbService.clearAllAnimeItems();
-                ref.invalidate(favoriteProvider);
+                await ref.read(favoriteProvider.notifier).clear();
                 if (dialogContext.mounted) {
                   ToastUtils.showShortToast(dialogContext, '清除成功');
                   Navigator.of(dialogContext).pop();
@@ -155,27 +107,38 @@ class _SettingMainScreenState extends ConsumerState<SettingMainScreen> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
-    final isDark = ref.watch(themeNotifierProvider);
 
     return ListView(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 12 + MediaQuery.paddingOf(context).bottom),
       children: [
         // ── 外觀 ──
         _SectionLabel(label: '外觀', textTheme: textTheme, colorScheme: colorScheme),
         const SizedBox(height: 6),
         Card(
           margin: EdgeInsets.zero,
-          child: SwitchListTile(
-            secondary: Icon(
-              isDark ? Icons.nightlight_round : Icons.wb_sunny_outlined,
-              color: colorScheme.primary,
-            ),
-            title: const Text('深色模式'),
-            subtitle: Text(isDark ? '已開啟' : '已關閉'),
-            value: isDark,
-            onChanged: (value) {
-              ref.read(themeNotifierProvider.notifier).setDarkMode(value);
+          child: RadioGroup<ThemeMode>(
+            groupValue: ref.watch(themeNotifierProvider),
+            onChanged: (mode) {
+              if (mode == null) return;
+              ref.read(themeNotifierProvider.notifier).setThemeMode(mode);
             },
+            child: Column(
+              children: [
+                for (final (mode, label, icon) in const [
+                  (ThemeMode.system, '跟隨系統', Icons.brightness_auto_outlined),
+                  (ThemeMode.light, '淺色', Icons.wb_sunny_outlined),
+                  (ThemeMode.dark, '深色', Icons.nightlight_round),
+                ])
+                  RadioListTile<ThemeMode>(
+                    value: mode,
+                    title: Text(label),
+                    secondary: Icon(icon, color: colorScheme.primary),
+                    controlAffinity: ListTileControlAffinity.trailing,
+                    // 淺色模式的 primary 對比度不足 3，選取狀態會看不清楚
+                    activeColor: colorScheme.onSurface,
+                  ),
+              ],
+            ),
           ),
         ),
 
@@ -244,7 +207,7 @@ class _SettingMainScreenState extends ConsumerState<SettingMainScreen> {
                       TextSpan(
                         text: 'ACG Taiwan Anime List',
                         style: TextStyle(
-                          color: colorScheme.primary,
+                          color: colorScheme.onSurface,
                           decoration: TextDecoration.underline,
                           decorationColor: colorScheme.primary,
                         ),
@@ -255,7 +218,7 @@ class _SettingMainScreenState extends ConsumerState<SettingMainScreen> {
                       TextSpan(
                         text: 'MyAnimeList',
                         style: TextStyle(
-                          color: colorScheme.primary,
+                          color: colorScheme.onSurface,
                           decoration: TextDecoration.underline,
                           decorationColor: colorScheme.primary,
                         ),
@@ -296,7 +259,7 @@ class _SectionLabel extends StatelessWidget {
       child: Text(
         label,
         style: textTheme.labelLarge?.copyWith(
-          color: colorScheme.primary,
+          color: colorScheme.onSurfaceVariant,
           fontWeight: FontWeight.w600,
         ),
       ),

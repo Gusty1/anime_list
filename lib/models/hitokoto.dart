@@ -47,24 +47,6 @@ class Hitokoto {
     );
   }
 
-  /// 轉換為 JSON Map
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'uuid': uuid,
-      'hitokoto': hitokoto,
-      'type': type,
-      'from': from,
-      'from_who': fromWho,
-      'creator': creator,
-      'creator_uid': creatorUid,
-      'reviewer': reviewer,
-      'commit_from': commitFrom,
-      'created_at': createdAt,
-      'length': length,
-    };
-  }
-
   @override
   bool operator ==(Object other) {
     if (identical(this, other)) return true;

@@ -1,6 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:feedback/feedback.dart';
 import 'package:flutter_email_sender/flutter_email_sender.dart';
 
@@ -14,19 +14,17 @@ import 'package:anime_list/widgets/toast_utils.dart';
 /// 通用頁面骨架封裝
 ///
 /// 提供一致的 AppBar（含回饋按鈕）、左側 Drawer 導航，
-/// 以及可選的底部導覽列和浮動按鈕。
+/// 以及可選的底部導覽列。
 class MyScaffoldWrapper extends StatelessWidget {
   final String title;
   final Widget body;
   final Widget? bottomNavigationBar;
-  final Widget? floatingActionButton;
 
   const MyScaffoldWrapper({
     super.key,
     required this.title,
     required this.body,
     this.bottomNavigationBar,
-    this.floatingActionButton,
   });
 
   /// 處理使用者回饋，透過電子郵件發送
@@ -56,7 +54,7 @@ class MyScaffoldWrapper extends StatelessWidget {
       appLogger.d('回饋郵件已轉交郵件客戶端');
 
       if (context.mounted) {
-        ToastUtils.showShortToast(context, '回饋郵件成功寄出！');
+        ToastUtils.showShortToast(context, '已開啟郵件 App');
       }
     } catch (e, stackTrace) {
       appLogger.e('寄送回饋郵件失敗', error: e, stackTrace: stackTrace);
@@ -117,13 +115,13 @@ class MyScaffoldWrapper extends StatelessWidget {
               });
             },
             icon: const Icon(Icons.bug_report),
+            tooltip: '意見回饋',
           ),
         ],
       ),
       drawer: const MyDrawer(),
       body: body,
       bottomNavigationBar: bottomNavigationBar,
-      floatingActionButton: floatingActionButton,
     );
   }
 }

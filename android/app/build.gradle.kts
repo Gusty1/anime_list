@@ -15,7 +15,8 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.gusty.anime_list"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler 13 需要 37，高於 Flutter 的預設值
+    compileSdk = 37
     ndkVersion = "28.2.13676358"
 
     compileOptions {

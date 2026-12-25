@@ -1,6 +1,6 @@
 import 'package:feedback/feedback.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 回饋套件繁體中文在地化
 class ZhTwFeedbackLocalizations extends FeedbackLocalizations {

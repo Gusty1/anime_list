@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:anime_list/widgets/app_loading_indicator.dart';
 import 'package:anime_list/providers/hitokoto_provider.dart';
@@ -96,7 +96,7 @@ class _AnimeSentenceState extends ConsumerState<AnimeSentence> {
                           '— ${hitokoto.from}',
                           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: colorScheme.primary,
+                            color: colorScheme.onSurfaceVariant,
                           ),
                           textAlign: TextAlign.end,
                         ),

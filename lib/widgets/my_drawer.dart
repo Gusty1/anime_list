@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:anime_list/constants.dart';
 
@@ -19,7 +19,10 @@ class MyDrawer extends StatelessWidget {
           DrawerHeader(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                colors: [colorScheme.primaryContainer, colorScheme.primary],
+                colors: [
+                  colorScheme.primaryContainer,
+                  colorScheme.secondaryContainer,
+                ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
@@ -33,13 +36,13 @@ class MyDrawer extends StatelessWidget {
                   Icon(
                     Icons.movie_filter,
                     size: 48,
-                    color: colorScheme.onPrimary,
+                    color: colorScheme.onPrimaryContainer,
                   ),
                   const SizedBox(height: 12),
                   Text(
                     appTitle,
                     style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: colorScheme.onPrimary,
+                      color: colorScheme.onPrimaryContainer,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -47,7 +50,7 @@ class MyDrawer extends StatelessWidget {
                   Text(
                     '探索每季新番動畫',
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onPrimary.withValues(alpha: 0.8),
+                      color: colorScheme.onPrimaryContainer,
                     ),
                   ),
                 ],

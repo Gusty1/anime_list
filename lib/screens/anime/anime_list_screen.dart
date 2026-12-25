@@ -1,12 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:contained_tab_bar_view/contained_tab_bar_view.dart';
 import 'package:anime_list/models/anime_item.dart';
 import 'package:anime_list/providers/anime_list_provider.dart';
 import 'package:anime_list/providers/year_month_provider.dart';
 import 'package:anime_list/widgets/app_loading_indicator.dart';
 import 'package:anime_list/utils/date_helper.dart';
 import 'package:anime_list/widgets/anime/anime_list.dart';
+import 'package:anime_list/widgets/load_error_view.dart';
 
 /// 動畫清單頁面
 ///
@@ -23,8 +23,6 @@ class AnimeListScreen extends ConsumerStatefulWidget {
 }
 
 class _AnimeListScreenState extends ConsumerState<AnimeListScreen> {
-  int _currentTabIndex = 0;
-
   /// Tab 索引 (0=日, 1=一...) 到 DateTime.weekday 的映射（共 7 個星期 Tab）
   static const List<int> _indexToWeekday = [
     DateTime.sunday,
@@ -40,26 +38,6 @@ class _AnimeListScreenState extends ConsumerState<AnimeListScreen> {
   List<List<AnimeItem>>? _cachedFilteredLists;
   List<AnimeItem>? _lastAnimeList;
 
-  @override
-  void initState() {
-    super.initState();
-    // 在 Widget 第一次渲染完成後，設定 yearMonthProvider 的初始狀態
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final yearMonthNotifier = ref.read(yearMonthProvider.notifier);
-      yearMonthNotifier.setYearMonth('${widget.year}.01');
-    });
-  }
-
-  @override
-  void didUpdateWidget(AnimeListScreen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // 年份切換時清除快取，確保下次 build 重新計算
-    if (oldWidget.year != widget.year) {
-      _cachedFilteredLists = null;
-      _lastAnimeList = null;
-    }
-  }
-
   /// 根據最新的 [animeList] 計算並快取所有 Tab 的過濾結果
   ///
   /// 前 7 個索引對應星期日~六，最後一個索引為「其他」（date 空或無法解析）。
@@ -69,28 +47,21 @@ class _AnimeListScreenState extends ConsumerState<AnimeListScreen> {
 
     // 星期 Tab（0~6）
     final weekdayLists = List.generate(_indexToWeekday.length, (index) {
-      return DateHelper.filterByWeekday(
-        animeList,
-        _indexToWeekday[index],
-        widget.year,
-      );
+      return DateHelper.filterByWeekday(animeList, _indexToWeekday[index]);
     });
 
     // 「其他」Tab：date 為空或無法解析的項目
-    final otherList = DateHelper.filterOther(animeList, widget.year);
+    final otherList = DateHelper.filterOther(animeList);
 
     _cachedFilteredLists = [...weekdayLists, otherList];
   }
 
-  void _onTabChanged(int index) {
-    setState(() {
-      _currentTabIndex = index;
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
-    final animeListAsyncValue = ref.watch(animeListByYearMonthProvider);
+    final yearMonth = ref.watch(yearMonthProvider(widget.year));
+    final animeListAsyncValue = ref.watch(
+      animeListByYearMonthProvider(yearMonth),
+    );
 
     const List<Widget> tabs = [
       Text('日'),
@@ -103,7 +74,20 @@ class _AnimeListScreenState extends ConsumerState<AnimeListScreen> {
       Text('其他'),
     ];
 
-    return animeListAsyncValue.when(
+    // 只有在 animeList 參考改變時才重新計算快取，保持 build() 的純函式特性
+    final latestList = animeListAsyncValue.value;
+    if (latestList != null && !identical(_lastAnimeList, latestList)) {
+      _rebuildCache(latestList);
+    }
+    final filteredLists = _cachedFilteredLists;
+
+    // 「其他」Tab 有資料才顯示，否則隱藏（只顯示星期 Tab）
+    final hasOther = filteredLists?.last.isNotEmpty ?? false;
+    final visibleTabs = hasOther ? tabs : tabs.sublist(0, 7);
+
+    final content = animeListAsyncValue.when(
+      // 按下「重新載入」後顯示載入動畫，讓使用者知道正在重試
+      skipLoadingOnRefresh: false,
       loading: () => const Center(child: AppLoadingIndicator()),
       data: (animeList) {
         if (animeList.isEmpty) {
@@ -112,16 +96,16 @@ class _AnimeListScreenState extends ConsumerState<AnimeListScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(
-                  Icons.sentiment_dissatisfied,
+                  Icons.event_outlined,
                   size: 64.0,
-                  color: Theme.of(context).colorScheme.error,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
                 const SizedBox(height: 12.0),
                 Text(
-                  '查無資料',
+                  '尚未公布',
                   style: Theme.of(context).textTheme.titleLarge?.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: Theme.of(context).colorScheme.error,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -129,75 +113,48 @@ class _AnimeListScreenState extends ConsumerState<AnimeListScreen> {
           );
         }
 
-        // 只有在 animeList 參考改變時才重新計算快取，保持 build() 的純函式特性
-        if (!identical(_lastAnimeList, animeList)) {
-          _rebuildCache(animeList);
-        }
-        final filteredLists = _cachedFilteredLists!;
+        final colorScheme = Theme.of(context).colorScheme;
+        final textTheme = Theme.of(context).textTheme;
 
-        // 「其他」Tab 有資料才顯示，否則隱藏（只顯示星期 Tab）
-        final hasOther = filteredLists.last.isNotEmpty;
-        final visibleTabs = hasOther ? tabs : tabs.sublist(0, 7);
-        final visibleLists = hasOther
-            ? filteredLists
-            : filteredLists.sublist(0, 7);
-
-        // 切換季番後若當前 Tab 超出範圍，重設至第一個
-        final safeIndex =
-            _currentTabIndex < visibleTabs.length ? _currentTabIndex : 0;
-
-        return ContainedTabBarView(
-          initialIndex: safeIndex,
-          onChange: _onTabChanged,
-          tabs: visibleTabs,
-          views: List.generate(visibleTabs.length, (index) {
-            return AnimeList(animeList: visibleLists[index]);
-          }),
-          tabBarProperties: TabBarProperties(
-            background: Container(
-              color: Theme.of(context).colorScheme.inversePrimary,
-            ),
-            indicatorColor: Theme.of(context).colorScheme.secondary,
-            labelColor: Theme.of(context).colorScheme.primary,
-            labelStyle: Theme.of(context).textTheme.titleLarge,
-            unselectedLabelColor:
-                Theme.of(context).colorScheme.onSurfaceVariant,
-            unselectedLabelStyle: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-          ),
-        );
-      },
-      error: (err, stack) => Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+        return Column(
           children: [
-            Icon(
-              Icons.error_outline,
-              color: Theme.of(context).colorScheme.error,
-              size: 60,
+            Container(
+              height: kToolbarHeight,
+              color: colorScheme.inversePrimary,
+              child: TabBar(
+                tabs: visibleTabs,
+                labelPadding: EdgeInsets.zero,
+                indicatorColor: colorScheme.onSurface,
+                labelColor: colorScheme.onSurface,
+                labelStyle: textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+                unselectedLabelColor: colorScheme.onSurfaceVariant,
+                unselectedLabelStyle: textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
-            const SizedBox(height: 12),
-            Text(
-              '載入失敗',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              err.toString(),
-              style: Theme.of(context).textTheme.bodyMedium,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            // 讓使用者主動重試，避免只能靠切換 Tab 或重新進入頁面
-            ElevatedButton.icon(
-              onPressed: () => ref.invalidate(animeListByYearMonthProvider),
-              icon: const Icon(Icons.refresh),
-              label: const Text('重新載入'),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  for (final list in filteredLists!.take(visibleTabs.length))
+                    AnimeList(animeList: list),
+                ],
+              ),
             ),
           ],
-        ),
-      ),
+        );
+      },
+      error:
+          (err, stack) => LoadErrorView(
+            message: '請確認網路連線後再試一次',
+            onRetry:
+                () => ref.invalidate(animeListByYearMonthProvider(yearMonth)),
+          ),
     );
+
+    // 放在載入狀態之外，換季重新載入時才會停在原本選的星期
+    return DefaultTabController(length: visibleTabs.length, child: content);
   }
 }

@@ -78,10 +78,4 @@ class DioClient {
 
   // 提供 Dio 實例的 getter
   Dio get dio => _dio;
-
-  // 可選：如果你需要在應用程式關閉時關閉 Dio (雖然通常不強制，但對於某些場景可能有用)
-  void close({bool force = false}) {
-    _dio.close(force: force);
-    appLogger.i('Dio client closed');
-  }
 }

@@ -4,72 +4,53 @@ import 'package:anime_list/providers/anime_database_provider.dart';
 import 'package:anime_list/utils/date_helper.dart';
 import 'package:anime_list/utils/logger.dart';
 
-/// 管理收藏動漫列表的 AsyncNotifierProvider
+/// 收藏的唯一入口：切換、清空與排序規則都集中在這裡
 ///
-/// 使用 [AsyncNotifier] 自動管理 loading / data / error 狀態，
-/// 並提供搜尋、重新載入等方法。
-/// 取代舊的 `FavoriteRefreshProvider`（bool toggle 機制）。
+/// 狀態永遠是「全部」收藏（由新到舊），畫面上的搜尋請用 [searchFavorites] 過濾，
+/// 不可取代此狀態，否則其他畫面會誤判作品未收藏。
 class FavoriteNotifier extends AsyncNotifier<List<AnimeItem>> {
   @override
-  Future<List<AnimeItem>> build() async {
-    return _fetchAll();
-  }
+  Future<List<AnimeItem>> build() => _fetchAll();
 
   /// 取得所有收藏（由新到舊排序）
   Future<List<AnimeItem>> _fetchAll() async {
-    final dbService = ref.read(animeDatabaseServiceProvider);
-    final result = await dbService.getAllAnimeItems();
-
-    // 依日期時間由新到舊排序
-    result.sort(
-      (a, b) => DateHelper.compareAnimeByDateTime(a, b, descending: true),
-    );
+    final result =
+        await ref.read(animeDatabaseServiceProvider).getAllAnimeItems();
 
     appLogger.d('FavoriteNotifier: 取得 ${result.length} 筆收藏');
-    return result;
-  }
-
-  /// 搜尋關鍵字最大長度
-  static const int _maxQueryLength = 100;
-
-  /// 根據關鍵字搜尋並更新 Provider 狀態
-  Future<void> searchAndUpdate(String query) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => search(query));
-  }
-
-  /// 根據關鍵字搜尋收藏
-  ///
-  /// 傳入的 [query] 若超過 [_maxQueryLength] 字元，會自動截斷，
-  /// 防止異常長度輸入對 SQLite LIKE 查詢造成效能影響。
-  Future<List<AnimeItem>> search(String query) async {
-    // 截斷過長的輸入，防止異常查詢
-    final safeQuery =
-        query.length > _maxQueryLength
-            ? query.substring(0, _maxQueryLength)
-            : query;
-
-    final dbService = ref.read(animeDatabaseServiceProvider);
-    List<AnimeItem> result;
-
-    if (safeQuery.trim().isEmpty) {
-      result = await dbService.getAllAnimeItems();
-    } else {
-      result = await dbService.searchAnimeItemsByName(safeQuery);
-    }
-
-    // 依日期時間由新到舊排序
-    result.sort(
+    return result..sort(
       (a, b) => DateHelper.compareAnimeByDateTime(a, b, descending: true),
     );
+  }
 
-    return result;
+  /// 切換收藏狀態，回傳切換後是否為已收藏
+  ///
+  /// 以畫面目前顯示的狀態為準，確保結果符合使用者看到的愛心。
+  Future<bool> toggle(AnimeItem item) async {
+    final isFavorite =
+        state.value?.any((favorite) => favorite.key == item.key) ?? false;
+    final database = ref.read(animeDatabaseServiceProvider);
+
+    if (isFavorite) {
+      await database.deleteAnimeItem(item);
+    } else {
+      await database.insertAnimeItem(item);
+    }
+
+    ref.invalidateSelf();
+    return !isFavorite;
+  }
+
+  /// 清空所有收藏
+  Future<void> clear() async {
+    await ref.read(animeDatabaseServiceProvider).clearAllAnimeItems();
+    ref.invalidateSelf();
   }
 
   /// 重新載入收藏列表
   Future<void> refresh() async {
     state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchAll());
+    state = await AsyncValue.guard(_fetchAll);
   }
 }
 
@@ -77,17 +58,23 @@ class FavoriteNotifier extends AsyncNotifier<List<AnimeItem>> {
 final favoriteProvider =
     AsyncNotifierProvider<FavoriteNotifier, List<AnimeItem>>(
       () => FavoriteNotifier(),
+      // 由畫面上的「重新載入」負責重試，不讓使用者在自動重試期間一直等待
+      retry: (_, _) => null,
     );
 
-/// 已收藏動畫名稱的快取 Set
+/// 已收藏作品的識別快取
 ///
 /// 供 [AnimeCard] 直接查詢收藏狀態，避免每張卡片各自發出獨立 DB 查詢（N+1 問題）。
 /// 當 [favoriteProvider] 更新時，此 Provider 會自動失效並重新計算。
-final favoritedNamesProvider = Provider<Set<String>>((ref) {
-  final favoriteAsync = ref.watch(favoriteProvider);
-  return favoriteAsync.when(
-    data: (list) => list.map((item) => item.name).toSet(),
-    loading: () => const <String>{},
-    error: (_, _) => const <String>{},
-  );
+final favoriteKeysProvider = Provider<Set<AnimeKey>>((ref) {
+  final favorites = ref.watch(favoriteProvider).value ?? const [];
+  return {for (final item in favorites) item.key};
 });
+
+/// 依名稱過濾收藏（不分大小寫），空白關鍵字回傳全部
+List<AnimeItem> searchFavorites(List<AnimeItem> favorites, String query) {
+  final keyword = query.trim().toLowerCase();
+  return favorites
+      .where((item) => item.name.toLowerCase().contains(keyword))
+      .toList();
+}

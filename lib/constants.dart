@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+
 // ---------------------------------------------------------------------------
 // API 相關常數
 // ---------------------------------------------------------------------------
@@ -52,3 +54,13 @@ const String emailSubject = 'Anime List 意見反饋';
 
 /// 動漫資料起始年份（ACG Taiwan 最早提供的年份）
 const int startYear = 2018;
+
+// ---------------------------------------------------------------------------
+// 畫面方向
+// ---------------------------------------------------------------------------
+
+/// App 只提供直向版面，全螢幕看 PV 時除外
+const List<DeviceOrientation> appOrientations = [
+  DeviceOrientation.portraitUp,
+  DeviceOrientation.portraitDown,
+];

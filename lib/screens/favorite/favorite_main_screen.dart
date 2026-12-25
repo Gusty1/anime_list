@@ -1,11 +1,10 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:anime_list/models/anime_item.dart';
 import 'package:anime_list/providers/favorite_provider.dart';
 import 'package:anime_list/widgets/anime/anime_list.dart';
 import 'package:anime_list/widgets/app_loading_indicator.dart';
-import 'package:anime_list/widgets/toast_utils.dart';
-import 'package:anime_list/utils/logger.dart';
+import 'package:anime_list/widgets/load_error_view.dart';
 
 /// 收藏頁面
 ///
@@ -21,105 +20,66 @@ class FavoriteMainScreen extends ConsumerStatefulWidget {
 class _FavoriteMainScreenState extends ConsumerState<FavoriteMainScreen> {
   final TextEditingController _textController = TextEditingController();
 
-  // 搜尋狀態
-  bool _isSearching = false;
-
-  @override
-  void initState() {
-    super.initState();
-    // 每次進入收藏頁時自動重新載入資料
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.invalidate(favoriteProvider);
-    });
-  }
-
   @override
   void dispose() {
     _textController.dispose();
     super.dispose();
   }
 
-  /// 執行搜尋查詢
-  Future<void> _search() async {
-    if (!mounted) return;
+  /// 清空搜尋欄，恢復顯示全部收藏
+  void _clearSearch() => setState(_textController.clear);
 
-    setState(() {
-      _isSearching = true;
-    });
-
-    try {
-      final query = _textController.text.trim();
-      final notifier = ref.read(favoriteProvider.notifier);
-      // 透過 Notifier 的 searchAndUpdate 方法更新 Provider 狀態
-      await notifier.searchAndUpdate(query);
-    } catch (e) {
-      appLogger.e('搜尋失敗: $e');
-      if (mounted) {
-        ToastUtils.showShortToastError(context, '搜尋失敗');
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSearching = false;
-        });
-      }
-    }
-  }
-
-  /// 搜尋欄 UI
+  /// 搜尋欄 UI，輸入時即時過濾
   ///
   /// [hasNoFavorites] 為 true 時表示收藏列表完全為空（非搜尋無結果），
-  /// 此時停用輸入框與搜尋按鈕，避免對空資料庫發出無意義的搜尋請求。
+  /// 此時沒有東西可搜尋，停用輸入框。
   Widget _buildSearchBar({required bool hasNoFavorites}) {
-    final isDisabled = _isSearching || hasNoFavorites;
     return Card(
       elevation: 1,
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        child: Row(
-          children: [
-            Expanded(
-              child: TextField(
-                enabled: !isDisabled,
-                controller: _textController,
-                decoration: const InputDecoration(
-                  hintText: '搜尋收藏的動漫...',
-                  prefixIcon: Icon(Icons.search),
-                  border: InputBorder.none,
-                  contentPadding: EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  filled: false,
-                ),
-                keyboardType: TextInputType.text,
-              ),
+        padding: const EdgeInsets.all(4),
+        child: TextField(
+          enabled: !hasNoFavorites,
+          controller: _textController,
+          onChanged: (_) => setState(() {}),
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            hintText: '搜尋收藏的動漫...',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon:
+                _textController.text.isEmpty
+                    ? null
+                    : IconButton(
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.clear),
+                      tooltip: '清除搜尋',
+                    ),
+            border: InputBorder.none,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 14,
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 4.0),
-              child: IconButton.filledTonal(
-                onPressed: !isDisabled ? _search : null,
-                icon: const Icon(Icons.search),
-                tooltip: '搜尋',
-              ),
-            ),
-          ],
+            filled: false,
+          ),
+          keyboardType: TextInputType.text,
         ),
       ),
     );
   }
 
   /// 空收藏列表的提示狀態 UI
-  Widget _buildEmptyState(BuildContext context) {
-    final emptyText =
-        _textController.text.isNotEmpty ? '找不到符合條件的動漫' : '尚未收藏任何動漫';
+  Widget _buildEmptyState(
+    BuildContext context, {
+    required bool hasNoFavorites,
+  }) {
+    final emptyText = hasNoFavorites ? '尚未收藏任何動漫' : '找不到符合條件的動漫';
     return Expanded(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Icon(
             Icons.favorite_border,
-            color: Theme.of(context).colorScheme.secondary,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
             size: 60,
           ),
           Center(
@@ -127,7 +87,7 @@ class _FavoriteMainScreenState extends ConsumerState<FavoriteMainScreen> {
               emptyText,
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                color: Theme.of(context).colorScheme.secondary,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
                 fontWeight: FontWeight.bold,
               ),
             ),
@@ -152,10 +112,7 @@ class _FavoriteMainScreenState extends ConsumerState<FavoriteMainScreen> {
                 children: <TextSpan>[
                   TextSpan(
                     text: '${animeList.length}',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const TextSpan(text: ' 部動漫'),
                 ],
@@ -166,8 +123,7 @@ class _FavoriteMainScreenState extends ConsumerState<FavoriteMainScreen> {
           Expanded(
             child: RefreshIndicator(
               onRefresh: () async {
-                // 清空搜尋欄並重新載入全量資料
-                _textController.clear();
+                _clearSearch();
                 await ref.read(favoriteProvider.notifier).refresh();
               },
               child: AnimeList(
@@ -185,11 +141,7 @@ class _FavoriteMainScreenState extends ConsumerState<FavoriteMainScreen> {
   Widget build(BuildContext context) {
     final favoriteAsync = ref.watch(favoriteProvider);
 
-    // 「真正的空收藏」：資料已載入、列表為空、且搜尋欄也沒有輸入值
-    // 若搜尋欄有值而無結果，使用者仍需要能修改搜尋詞，不應 disabled
-    final hasNoFavorites =
-        favoriteAsync.asData?.value.isEmpty == true &&
-        _textController.text.isEmpty;
+    final hasNoFavorites = favoriteAsync.value?.isEmpty ?? false;
 
     return Container(
       padding: const EdgeInsets.all(5.0),
@@ -205,17 +157,21 @@ class _FavoriteMainScreenState extends ConsumerState<FavoriteMainScreen> {
             loading: () => const Expanded(child: AppLoadingIndicator()),
             error:
                 (err, stack) => Expanded(
-                  child: Center(
-                    child: Text(
-                      '載入收藏失敗: $err',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
+                  child: LoadErrorView(
+                    onRetry: () => ref.invalidate(favoriteProvider),
                   ),
                 ),
-            data: (animeList) {
-              if (animeList.isEmpty) return _buildEmptyState(context);
+            data: (favorites) {
+              final animeList = searchFavorites(
+                favorites,
+                _textController.text,
+              );
+              if (animeList.isEmpty) {
+                return _buildEmptyState(
+                  context,
+                  hasNoFavorites: hasNoFavorites,
+                );
+              }
               return _buildFavoriteList(context, animeList);
             },
           ),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:anime_list/widgets/anime/anime_sentence.dart';
 import 'package:anime_list/widgets/anime/year_list_card.dart';
 

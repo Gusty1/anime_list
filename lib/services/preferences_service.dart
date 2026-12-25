@@ -26,19 +26,15 @@ class PreferencesService {
     _preferences = await SharedPreferences.getInstance();
   }
 
-  /// 儲存深色模式設定
-  Future<bool> setDarkMode(bool value) async {
-    return await _preferences.setBool(PreferenceKeys.darkMode, value);
+  /// 儲存深色模式設定，null 代表跟隨系統
+  Future<bool> setDarkMode(bool? value) {
+    if (value == null) return _preferences.remove(PreferenceKeys.darkMode);
+    return _preferences.setBool(PreferenceKeys.darkMode, value);
   }
 
-  /// 讀取深色模式設定（未曾儲存時回傳 null）
+  /// 讀取深色模式設定，null 代表跟隨系統
   bool? getIsDarkMode() {
     return _preferences.getBool(PreferenceKeys.darkMode);
-  }
-
-  /// 清空所有偏好設定
-  Future<bool> clearAll() async {
-    return await _preferences.clear();
   }
 }
 

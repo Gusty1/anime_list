@@ -1,36 +1,31 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:anime_list/models/anime_item.dart';
 import 'package:anime_list/providers/api_provider.dart';
-import 'package:anime_list/providers/year_month_provider.dart';
 import 'package:anime_list/utils/logger.dart';
 
-/// 根據當前選擇的年月，從 API 載入動漫列表的 FutureProvider
+/// 以季番（`YYYY.MM`）從 API 載入動漫列表
 ///
-/// 會自動監聽 [yearMonthProvider] 的變化，當使用者切換季番時重新載入資料。
 /// 使用 [AsyncValue] 自動管理 loading / data / error 三種狀態。
-final animeListByYearMonthProvider = FutureProvider<List<AnimeItem>>((
-  ref,
-) async {
-  final currentYearMonth = ref.watch(yearMonthProvider);
-
-  if (currentYearMonth.isEmpty) {
-    appLogger.d('animeListByYearMonthProvider: yearMonth 為空，跳過載入。');
-    return [];
-  }
-
-  final apiService = ref.read(apiServiceProvider);
-
+///
+/// 停用 Riverpod 的自動重試：由錯誤畫面的「重新載入」按鈕決定何時再試。
+final animeListByYearMonthProvider = FutureProvider.autoDispose.family<
+  List<AnimeItem>,
+  String
+>((ref, yearMonth) async {
   try {
-    final List<AnimeItem>? animeList = await apiService
-        .fetchAnimeInfoByYearMonth(currentYearMonth);
+    final animeList = await ref
+        .read(apiServiceProvider)
+        .fetchAnimeInfoByYearMonth(yearMonth);
     appLogger.d(
-      'animeListByYearMonthProvider: 取得 ${animeList?.length ?? 0} 筆資料 ($currentYearMonth)',
+      'animeListByYearMonthProvider: 取得 ${animeList.length} 筆資料 ($yearMonth)',
     );
-    return animeList ?? [];
+    return animeList;
   } catch (e, stack) {
     appLogger.e(
-      'animeListByYearMonthProvider: 載入失敗 ($currentYearMonth): $e\n$stack',
+      'animeListByYearMonthProvider: 載入失敗 ($yearMonth)',
+      error: e,
+      stackTrace: stack,
     );
-    throw Exception('載入動漫列表失敗 ($currentYearMonth): $e');
+    rethrow;
   }
-});
+}, retry: (_, _) => null);

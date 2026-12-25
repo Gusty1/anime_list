@@ -6,34 +6,41 @@ import 'logger.dart';
 class DateHelper {
   DateHelper._(); // 防止外部實例化
 
-  /// 解析動漫日期字串為 DateTime
+  /// 一月番中，首播月份不早於此月的作品是前一年先行播出
+  static const int _earlyPremiereMonth = 10;
+
+  /// 依所屬季番 [yearMonth]（`YYYY.MM`）為 API 的 `M/D` 補上年份
   ///
-  /// 支援兩種格式：
-  /// - `MM/DD`（列表頁使用，需要額外傳入 [year]）
-  /// - `YYYY/MM/DD`（收藏頁使用，已包含年份）
-  ///
-  /// 解析失敗時回傳 null
-  static DateTime? parseAnimeDate(String date, {String? year}) {
+  /// 日期未定或格式不完整時原樣回傳，由 [filterOther] 歸入「其他」。
+  static String resolveAirDate(String date, String yearMonth) {
+    final monthDay = date.trim();
+    final match = RegExp(r'^(\d{1,2})/\d{1,2}$').firstMatch(monthDay);
+    if (match == null) return date;
+
+    final [year, seasonMonth] = yearMonth.split('.').map(int.parse).toList();
+    final month = int.parse(match.group(1)!);
+    final isPreviousYear = seasonMonth == 1 && month >= _earlyPremiereMonth;
+    return '${isPreviousYear ? year - 1 : year}/$monthDay';
+  }
+
+  /// 進入某年份時預設顯示的季番：今年為當季，其他年份從冬番開始
+  static String defaultYearMonth(String year, DateTime now) {
+    if (year != '${now.year}') return '$year.01';
+    final seasonMonth = (now.month - 1) ~/ 3 * 3 + 1;
+    return '$year.${seasonMonth.toString().padLeft(2, '0')}';
+  }
+
+  /// 解析 `YYYY/MM/DD` 格式的首播日，解析失敗時回傳 null
+  static DateTime? parseAnimeDate(String date) {
     try {
       final parts = date.split('/');
+      if (parts.length != 3) return null;
 
-      if (parts.length == 3) {
-        // 格式：YYYY/MM/DD（收藏頁）
-        return DateTime(
-          int.parse(parts[0]),
-          int.parse(parts[1]),
-          int.parse(parts[2]),
-        );
-      } else if (parts.length == 2 && year != null) {
-        // 格式：MM/DD（列表頁，需要傳入年份）
-        return DateTime(
-          int.parse(year),
-          int.parse(parts[0]),
-          int.parse(parts[1]),
-        );
-      }
-
-      return null;
+      return DateTime(
+        int.parse(parts[0]),
+        int.parse(parts[1]),
+        int.parse(parts[2]),
+      );
     } catch (e) {
       appLogger.d('DateHelper: 解析日期 "$date" 失敗 - $e');
       return null;
@@ -43,13 +50,9 @@ class DateHelper {
   /// 解析動漫日期與時間字串為 DateTime
   ///
   /// 時間格式為 `HH:mm`
-  static DateTime? parseAnimeDateWithTime(
-    String date,
-    String time, {
-    String? year,
-  }) {
+  static DateTime? parseAnimeDateWithTime(String date, String time) {
     try {
-      final dateTime = parseAnimeDate(date, year: year);
+      final dateTime = parseAnimeDate(date);
       if (dateTime == null) return null;
 
       final timeParts = time.split(':');
@@ -76,11 +79,10 @@ class DateHelper {
     AnimeItem a,
     AnimeItem b, {
     bool descending = false,
-    String? year,
   }) {
     try {
-      final dateTimeA = parseAnimeDateWithTime(a.date, a.time, year: year);
-      final dateTimeB = parseAnimeDateWithTime(b.date, b.time, year: year);
+      final dateTimeA = parseAnimeDateWithTime(a.date, a.time);
+      final dateTimeB = parseAnimeDateWithTime(b.date, b.time);
 
       // 無法解析的項目排到最後
       if (dateTimeA == null && dateTimeB == null) return 0;
@@ -99,20 +101,16 @@ class DateHelper {
   /// 根據星期幾過濾動漫列表
   ///
   /// [weekday] 使用 `DateTime.monday` ~ `DateTime.sunday` 常數
-  static List<AnimeItem> filterByWeekday(
-    List<AnimeItem> list,
-    int weekday,
-    String year,
-  ) {
+  static List<AnimeItem> filterByWeekday(List<AnimeItem> list, int weekday) {
     final filteredList =
         list.where((item) {
-          final date = parseAnimeDate(item.date, year: year);
+          final date = parseAnimeDate(item.date);
           if (date == null) return false;
           return date.weekday == weekday;
         }).toList();
 
     // 過濾後依日期時間由舊到新排序
-    filteredList.sort((a, b) => compareAnimeByDateTime(a, b, year: year));
+    filteredList.sort((a, b) => compareAnimeByDateTime(a, b));
 
     return filteredList;
   }
@@ -120,14 +118,11 @@ class DateHelper {
   /// 過濾出「其他」類別的動漫：date 為空或無法解析為有效日期的項目
   ///
   /// 適用於無法歸入星期一~日的資料，例如 OVA、特別篇、日期未定等。
-  static List<AnimeItem> filterOther(
-    List<AnimeItem> list,
-    String year,
-  ) {
+  static List<AnimeItem> filterOther(List<AnimeItem> list) {
     final filteredList =
         list.where((item) {
           if (item.date.isEmpty) return true;
-          final date = parseAnimeDate(item.date, year: year);
+          final date = parseAnimeDate(item.date);
           return date == null;
         }).toList();
 

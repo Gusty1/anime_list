@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 import 'package:anime_list/models/hitokoto.dart';
 import 'package:anime_list/models/anime_item.dart';
+import 'package:anime_list/utils/date_helper.dart';
 import 'package:anime_list/utils/logger.dart';
 import 'package:anime_list/constants.dart';
 // api相關服務
@@ -8,7 +9,7 @@ class ApiService {
   final Dio _dio; // ApiService 依賴於 Dio 實例
 
   // 將 Dio 實例作為參數傳入 constructor (更利於測試)
-  ApiService({required Dio dio}) : _dio = dio;
+  ApiService({required this._dio});
 
   // *** 添加獲取一言的方法 ***
   Future<Hitokoto?> fetchHitokoto() async {
@@ -46,49 +47,29 @@ class ApiService {
     }
   }
 
-  //取得動漫資訊List
-  Future<List<AnimeItem>?> fetchAnimeInfoByYearMonth(String yearMonth) async {
+  /// 取得指定季番（`YYYY.MM`）的動漫清單
+  ///
+  /// 尚未公布的季番（404）回傳空清單；逾時、伺服器或格式錯誤則拋出例外，
+  /// 讓畫面能區分「沒有資料」與「載入失敗」。
+  Future<List<AnimeItem>> fetchAnimeInfoByYearMonth(String yearMonth) async {
     try {
-      // GET 請求動漫資訊 API
-      final Response<dynamic> response = await _dio.get(
+      final response = await _dio.get<dynamic>(
         '$animeInfoBaseUrl$yearMonth.json',
       );
-      if (response.statusCode == 200) {
-        // 檢查響應數據是否是 List
-        if (response.data is List<dynamic>) {
-          // 使用 AnimeItem.fromJson 解析響應數據
-          final List<dynamic> dataList = response.data as List<dynamic>;
-          return dataList
-              .map<AnimeItem>(
-                (item) => AnimeItem.fromJson(item as Map<String, dynamic>),
-              )
-              .toList();
-        } else {
-          // 如果數據格式不符合預期，記錄警告
-          appLogger.w(
-            'Unexpected response data format for AnimeItem: ${response.data}',
-          );
-          return null;
-        }
-      } else {
-        // 記錄非 200 狀態碼的錯誤
-        appLogger.w(
-          'Error fetching AnimeItem: Status code ${response.statusCode}',
-        );
-        return null;
+      final data = response.data;
+      if (data is! List<dynamic>) {
+        throw FormatException('季番資料不是清單: ${data.runtimeType}');
       }
+
+      return data.map((json) {
+        final item = AnimeItem.fromJson(json as Map<String, dynamic>);
+        return item.copyWith(
+          date: DateHelper.resolveAirDate(item.date, yearMonth),
+        );
+      }).toList();
     } on DioException catch (e) {
-      // 記錄 Dio 錯誤
-      appLogger.e('Dio error during fetchAnimeInfoByYearMonth:', error: e);
-      // 根據錯誤類型進行更精細的處理 (可選)
-      return null;
-    } catch (e) {
-      // 記錄其他未知錯誤
-      appLogger.e(
-        'Unexpected error during fetchAnimeInfoByYearMonth:',
-        error: e,
-      );
-      return null;
+      if (e.response?.statusCode == 404) return [];
+      rethrow;
     }
   }
 }

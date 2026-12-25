@@ -11,7 +11,6 @@ import 'package:anime_list/screens/error_screen.dart';
 import 'package:anime_list/constants.dart';
 import 'package:anime_list/utils/logger.dart';
 import 'package:anime_list/widgets/anime/anime_bottom_bar.dart';
-import 'package:anime_list/widgets/favorite/refresh_btn.dart';
 
 import 'package:anime_list/main.dart' show navigatorKey;
 
@@ -47,14 +46,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
 
-      // 收藏頁面，含重新載入浮動按鈕
+      // 收藏頁面
       GoRoute(
         path: favoriteRoute,
         builder:
             (context, state) => const MyScaffoldWrapper(
               title: favoriteTitle,
               body: FavoriteMainScreen(),
-              floatingActionButton: RefreshBtn(),
             ),
       ),
 

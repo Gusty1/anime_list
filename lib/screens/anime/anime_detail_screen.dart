@@ -1,4 +1,5 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
@@ -7,22 +8,18 @@ import 'package:easy_image_viewer/easy_image_viewer.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:youtube_player_flutter/youtube_player_flutter.dart';
-import 'package:anime_list/providers/year_month_provider.dart';
+import 'package:anime_list/constants.dart';
 import 'package:anime_list/providers/favorite_provider.dart';
-import 'package:anime_list/providers/anime_database_provider.dart';
 import 'package:anime_list/models/anime_item.dart';
 import 'package:anime_list/widgets/app_loading_indicator.dart';
 import 'package:anime_list/utils/logger.dart';
+import 'package:anime_list/widgets/favorite/toggle_favorite.dart';
 import 'package:anime_list/widgets/toast_utils.dart';
 import 'package:anime_list/utils/image_save_utils.dart';
 
 /// 動畫詳細資訊頁面
 ///
-/// 使用獨立 [Scaffold] 取代 Dialog，確保 [YoutubePlayerBuilder] 的
-/// 全螢幕切換可以正確地推入新路由，不會有 overflow 警告。
-///
-/// [WidgetsBindingObserver] 在 app resume 時還原 system UI，
-/// 防止舊版 Android 全螢幕退出後 status bar / nav bar 消失。
+/// 頂部顯示 PV（沒有 PV 時為封面圖），全螢幕由 [YoutubePlayer] 自行處理。
 class AnimeDetailScreen extends ConsumerStatefulWidget {
   final AnimeItem animeItem;
 
@@ -32,98 +29,71 @@ class AnimeDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<AnimeDetailScreen> createState() => _AnimeDetailScreenState();
 }
 
-class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with WidgetsBindingObserver {
+class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> {
+  /// 固定的作品資訊最多佔 PV／封面下方的高度比例
+  static const double _maxInfoHeightRatio = 0.6;
+
+  /// 平板橫放時 PV 會比畫面還高，限制高度才看得到下方的資訊
+  static const double _maxPlayerHeightRatio = 0.5;
+
   bool _isSharing = false;
 
   /// PV 播放器控制器，僅在有 pv 且 videoId 有效時建立
   YoutubePlayerController? _ytController;
 
+  StreamSubscription<YoutubePlayerValue>? _ytSubscription;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _initYoutubeController();
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _ytController?.dispose();
-    // 離開此頁面時確保還原 system UI，防止殘留 immersive 狀態
+    _ytSubscription?.cancel();
+    _ytController?.close();
+    // 看全螢幕 PV 或封面時直接離開頁面（例如斷線），套件不會通知已關閉
     _restoreSystemUI();
     super.dispose();
   }
 
-  /// 監聽 app 生命週期，在 resume 時還原 system UI
-  ///
-  /// 舊版 Android 上 [youtube_player_flutter] 退出全螢幕後
-  /// 有時不會正確還原 status bar / navigation bar，這裡作為兜底。
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _restoreSystemUI();
-    }
+  void _onFullScreenChanged(bool isFullScreen) {
+    if (!isFullScreen) _restoreSystemUI();
   }
 
-  /// 還原 system UI overlay（status bar + navigation bar）
+  /// 離開全螢幕或封面後，還原系統列（時間列與導航鍵）與直向鎖定
+  ///
+  /// 套件只會切回 edgeToEdge 並開放所有方向；Android 9 以下會忽略 edgeToEdge，
+  /// 因此要先明確顯示系統列。
   void _restoreSystemUI() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: SystemUiOverlay.values);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations(appOrientations);
   }
 
   /// 初始化 YouTube 播放器控制器
   ///
-  /// [YoutubePlayer.convertUrlToId] 同時支援：
+  /// [YoutubePlayerController.convertUrlToId] 同時支援：
   ///   - https://www.youtube.com/watch?v=XCyj9KKKjUI
   ///   - https://youtu.be/1EeNEWgRKVE
   void _initYoutubeController() {
     if (!widget.animeItem.hasPv) return;
 
-    final videoId = YoutubePlayer.convertUrlToId(widget.animeItem.pv!);
+    final videoId = YoutubePlayerController.convertUrlToId(widget.animeItem.pv!);
     if (videoId == null) return;
 
-    _ytController = YoutubePlayerController(
-      initialVideoId: videoId,
-      flags: const YoutubePlayerFlags(
-        autoPlay: false,
-        mute: false,
-        disableDragSeek: false,
-        loop: false,
-        enableCaption: false,
-        hideThumbnail: false,
-        hideControls: false,
-        endAt: 0,
-      ),
+    final controller = YoutubePlayerController.fromVideoId(
+      videoId: videoId,
+      params: const YoutubePlayerParams(enableCaption: false),
     );
-  }
-
-  /// 切換收藏狀態
-  Future<void> _toggleFavorite() async {
-    if (!mounted) return;
-
-    final isFavorite = ref.read(favoritedNamesProvider).contains(widget.animeItem.name);
-    final currentYearMonth = ref.read(yearMonthProvider);
-    final dbService = ref.read(animeDatabaseServiceProvider);
-    int result = 0;
-
-    if (isFavorite) {
-      result = await dbService.deleteAnimeItemByName(widget.animeItem.name);
-    } else {
-      final year = currentYearMonth.split('.')[0];
-      final newItem = widget.animeItem.copyWith(date: '$year/${widget.animeItem.date}');
-      result = await dbService.insertAnimeItem(newItem);
-    }
-
-    final shouldRefresh = result > 0 || (result == 0 && !isFavorite);
-    if (shouldRefresh) {
-      ref.invalidate(favoriteProvider);
-      if (result > 0) {
-        if (!mounted) return;
-        ToastUtils.showShortToast(context, isFavorite ? '取消收藏成功' : '收藏成功');
-      }
-    } else {
-      if (!mounted) return;
-      ToastUtils.showShortToastError(context, '發生錯誤');
-    }
+    _ytController = controller;
+    _ytSubscription = controller.listen((value) {
+      if (value.playerState != PlayerState.ended) return;
+      // 播完後重置到開頭並暫停，避免顯示 YouTube 推薦影片畫面
+      controller.seekTo(seconds: 0, allowSeekAhead: true);
+      controller.pauseVideo();
+    });
   }
 
   /// 分享動漫詳細資訊（含圖片）
@@ -132,12 +102,10 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
 
     setState(() => _isSharing = true);
 
-    final currentYearMonth = ref.read(yearMonthProvider);
-    final year = currentYearMonth.split('.')[0];
     final imageUrl = widget.animeItem.fullImageUrl;
     final shareText = [
       '${widget.animeItem.name} (${widget.animeItem.originalName})',
-      '首播時間: $year${widget.animeItem.date} ${widget.animeItem.time}',
+      '首播時間: ${widget.animeItem.date} ${widget.animeItem.time}',
       '${widget.animeItem.displayCarrier} / ${widget.animeItem.season}',
       if (widget.animeItem.official.isNotEmpty) '官方網站: ${widget.animeItem.official}',
       if (widget.animeItem.pv != null && widget.animeItem.pv!.isNotEmpty) 'PV: ${widget.animeItem.pv}',
@@ -173,8 +141,14 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
 
   /// 使用 EasyImageViewer 全螢幕顯示封面圖
   void _showFullScreenImage(String imageUrl) {
-    _ytController?.pause();
-    showImageViewer(context, CachedNetworkImageProvider(imageUrl), doubleTapZoomable: true, swipeDismissible: true);
+    _ytController?.pauseVideo();
+    showImageViewer(
+      context,
+      CachedNetworkImageProvider(imageUrl),
+      doubleTapZoomable: true,
+      swipeDismissible: true,
+      onViewerDismissed: _restoreSystemUI,
+    );
   }
 
   // ── AppBar ──────────────────────────────────────────────────────────────
@@ -184,11 +158,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
       backgroundColor: colorScheme.inversePrimary,
       leading: IconButton(
         icon: const Icon(Icons.arrow_back),
-        onPressed: () {
-          // 返回前先還原 system UI，防止影響上一頁
-          _restoreSystemUI();
-          Navigator.of(context).pop();
-        },
+        onPressed: () => Navigator.of(context).pop(),
       ),
       centerTitle: true,
       title: Text(
@@ -201,7 +171,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
         IconButton(
           icon: Icon(isFavorite ? Icons.favorite : Icons.favorite_border, color: isFavorite ? colorScheme.error : null),
           tooltip: isFavorite ? '取消收藏' : '收藏動漫',
-          onPressed: _toggleFavorite,
+          onPressed: () => toggleFavorite(context, ref, widget.animeItem),
         ),
         IconButton(
           icon:
@@ -221,88 +191,61 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
 
   // ── Body ─────────────────────────────────────────────────────────────────
 
-  /// 有 PV 時的 body：
-  ///   - 播放器固定在頂部（16:9，由 library 決定高度）
-  ///   - 其餘 meta 資訊固定顯示（不捲動）
-  ///   - 只有描述文字區域可獨立捲動
-  Widget _buildBodyWithPlayer(Widget player, String imageUrl, ColorScheme colorScheme, TextTheme textTheme) {
+  /// 只有簡介會捲動；頂部的 [header]（PV 或封面圖）與作品資訊固定
+  Widget _buildBody(Widget header, String imageUrl, ColorScheme colorScheme, TextTheme textTheme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 播放器（16:9，固定）
-        player,
-
-        // meta 資訊區（固定，不捲動）
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildNameTitle(colorScheme, textTheme),
-              Text(
-                widget.animeItem.originalName,
-                style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 10),
-              _buildCoverImageRow(imageUrl, colorScheme, textTheme),
-              const SizedBox(height: 10),
-              _buildInfoChips(colorScheme, textTheme),
-              const SizedBox(height: 10),
-            ],
-          ),
-        ),
-
-        // 描述文字（獨立捲動區域）
+        header,
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            child: Text(widget.animeItem.description, style: textTheme.bodyMedium?.copyWith(height: 1.5)),
+          child: LayoutBuilder(
+            builder:
+                (context, constraints) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // 小螢幕放大字級時資訊可能很高，超過上限就自行捲動，留空間給簡介
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxHeight: constraints.maxHeight * _maxInfoHeightRatio),
+                      child: SingleChildScrollView(
+                        primary: false,
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+                        child: _buildInfo(imageUrl, colorScheme, textTheme),
+                      ),
+                    ),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        // 內容延伸到系統導航列下方，底部要多留導航列的高度
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, 24 + MediaQuery.paddingOf(context).bottom),
+                        child: Text(widget.animeItem.description, style: textTheme.bodyMedium?.copyWith(height: 1.5)),
+                      ),
+                    ),
+                  ],
+                ),
           ),
         ),
       ],
     );
   }
 
-  /// 無 PV 時的 body：
-  ///   - 封面圖固定在頂部
-  ///   - meta 資訊固定顯示（不捲動）
-  ///   - 只有描述文字區域可獨立捲動
-  Widget _buildBodyWithCover(String imageUrl, ColorScheme colorScheme, TextTheme textTheme) {
+  /// 名稱、原名、封面按鈕與標籤
+  Widget _buildInfo(String imageUrl, ColorScheme colorScheme, TextTheme textTheme) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // 封面圖（固定）
-        _buildCoverImage(imageUrl, colorScheme),
-
-        // meta 資訊區（固定，不捲動）
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _buildNameTitle(colorScheme, textTheme),
-              Text(
-                widget.animeItem.originalName,
-                style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 10),
-              _buildInfoChips(colorScheme, textTheme),
-              const SizedBox(height: 10),
-            ],
-          ),
+        _buildNameTitle(colorScheme, textTheme),
+        Text(
+          widget.animeItem.originalName,
+          style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
-
-        // 描述文字（獨立捲動區域）
-        Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            child: Text(widget.animeItem.description, style: textTheme.bodyMedium?.copyWith(height: 1.5)),
-          ),
-        ),
+        const SizedBox(height: 10),
+        // 頂部是 PV 時，封面圖改由按鈕開啟
+        if (_ytController != null) ...[
+          _buildCoverImageRow(imageUrl, colorScheme, textTheme),
+          const SizedBox(height: 10),
+        ],
+        _buildInfoChips(colorScheme, textTheme),
       ],
     );
   }
@@ -311,57 +254,55 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
 
   @override
   Widget build(BuildContext context) {
-    final isFavorite = ref.watch(favoritedNamesProvider).contains(widget.animeItem.name);
+    final isFavorite = ref.watch(
+      favoriteKeysProvider.select((keys) => keys.contains(widget.animeItem.key)),
+    );
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     final imageUrl = widget.animeItem.fullImageUrl;
-    final hasPv = _ytController != null;
 
-    // 無 PV：直接回傳普通 Scaffold
-    if (!hasPv) {
-      return Scaffold(
-        backgroundColor: colorScheme.surface,
-        appBar: _buildAppBar(colorScheme, isFavorite),
-        body: _buildBodyWithCover(imageUrl, colorScheme, textTheme),
-      );
-    }
+    final ytController = _ytController;
 
-    // 有 PV：YoutubePlayerBuilder 必須包住整個 Scaffold，
-    // 讓全螢幕時可以正確推入新路由，避免 overflow 警告。
-    return YoutubePlayerBuilder(
-      onExitFullScreen: _restoreSystemUI,
-      player: YoutubePlayer(
-        controller: _ytController!,
-        showVideoProgressIndicator: true,
-        progressIndicatorColor: colorScheme.primary,
-        progressColors: ProgressBarColors(playedColor: colorScheme.primary, handleColor: colorScheme.primary),
-        onEnded: (_) {
-          // 播完後重置到開頭並暫停，避免顯示 YouTube 推薦影片畫面
-          _ytController?.seekTo(Duration.zero);
-          _ytController?.pause();
-        },
+    return Scaffold(
+      backgroundColor: colorScheme.surface,
+      appBar: _buildAppBar(colorScheme, isFavorite),
+      body: _buildBody(
+        ytController == null ? _buildCoverImage(imageUrl, colorScheme) : _buildPlayer(ytController),
+        imageUrl,
+        colorScheme,
+        textTheme,
       ),
-      builder: (context, player) {
-        return Scaffold(
-          backgroundColor: colorScheme.surface,
-          appBar: _buildAppBar(colorScheme, isFavorite),
-          body: _buildBodyWithPlayer(player, imageUrl, colorScheme, textTheme),
-        );
-      },
     );
   }
 
   // ── Sub-widgets ──────────────────────────────────────────────────────────
 
+  Widget _buildPlayer(YoutubePlayerController controller) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * _maxPlayerHeightRatio),
+      child: Center(
+        heightFactor: 1,
+        child: YoutubePlayer(
+          controller: controller,
+          // 平板橫放時維持一般頁面，只有按下全螢幕鈕才放大
+          autoFullScreen: false,
+          onFullScreenChanged: _onFullScreenChanged,
+        ),
+      ),
+    );
+  }
+
   /// 查看封面按鈕列（按鈕 + 長按提示文字）
   Widget _buildCoverImageRow(String imageUrl, ColorScheme colorScheme, TextTheme textTheme) {
-    return Row(
+    return Wrap(
+      spacing: 10,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         OutlinedButton.icon(
           onPressed: () => _showFullScreenImage(imageUrl),
           onLongPress: () => handleImageLongPress(context, imageUrl, widget.animeItem.name),
           icon: Icon(Icons.image_outlined, size: 16, color: colorScheme.primary),
-          label: Text('查看封面', style: textTheme.labelMedium?.copyWith(color: colorScheme.primary)),
+          label: Text('查看封面', style: textTheme.labelMedium?.copyWith(color: colorScheme.onSurface)),
           style: OutlinedButton.styleFrom(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             side: BorderSide(color: colorScheme.outlineVariant),
@@ -370,7 +311,6 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
         ),
-        const SizedBox(width: 10),
         Text('長按可保存圖片', style: textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant)),
       ],
     );
@@ -389,6 +329,10 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
             child: CachedNetworkImage(
               imageUrl: imageUrl,
               fit: BoxFit.cover,
+              memCacheWidth:
+                  (MediaQuery.sizeOf(context).width *
+                          MediaQuery.devicePixelRatioOf(context))
+                      .round(),
               placeholder: (context, url) => const AppLoadingIndicator(),
               errorWidget:
                   (context, url, error) => Container(
@@ -442,7 +386,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
 
   /// 動漫名稱標題
   ///
-  /// 有官方網站時顯示為可點擊超連結（底線 + primary 色），點擊開啟網址，長按複製名稱。
+  /// 有官方網站時顯示為可點擊超連結（底線），點擊開啟網址，長按複製名稱。
   /// 無官方網站時顯示為一般文字，長按複製名稱。
   Widget _buildNameTitle(ColorScheme colorScheme, TextTheme textTheme) {
     final hasOfficial = widget.animeItem.official.isNotEmpty;
@@ -450,7 +394,6 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
     final nameText = Text(
       widget.animeItem.name,
       style: textTheme.bodyLarge?.copyWith(
-        color: hasOfficial ? colorScheme.primary : null,
         decoration: hasOfficial ? TextDecoration.underline : null,
         decorationColor: hasOfficial ? colorScheme.primary : null,
       ),
@@ -487,7 +430,7 @@ class _AnimeDetailScreenState extends ConsumerState<AnimeDetailScreen> with Widg
         children: [
           Icon(icon, size: 14, color: colorScheme.onSecondaryContainer),
           const SizedBox(width: 4),
-          Text(label, style: textTheme.labelSmall?.copyWith(color: colorScheme.onSecondaryContainer)),
+          Flexible(child: Text(label, style: textTheme.labelSmall?.copyWith(color: colorScheme.onSecondaryContainer))),
         ],
       ),
     );

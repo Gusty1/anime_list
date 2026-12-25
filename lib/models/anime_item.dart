@@ -1,9 +1,14 @@
 import 'package:anime_list/constants.dart';
 
+/// 同一部作品的識別：名稱會跨季重複，必須連同季度一起比對
+typedef AnimeKey = (String name, String season);
+
 /// 動漫資訊的資料模型
 /// 用於存放從 API 或本地資料庫取得的動漫項目資訊
 class AnimeItem {
   final String name;
+
+  /// 首播日，格式為 `YYYY/M/D`；日期未定時為空字串或原始文字
   final String date;
   final String time;
   final String carrier;
@@ -33,6 +38,11 @@ class AnimeItem {
   // 計算屬性 (Computed Getters)
   // ---------------------------------------------------------------------------
 
+  AnimeKey get key => (name, season);
+
+  /// 不含年份的首播日（`M/D`），供已標明年份的季番清單使用
+  String get monthDay => date.replaceFirst(RegExp(r'^\d{4}/'), '');
+
   /// 完整的圖片 URL，自動判斷是否需要加上基底路徑
   String get fullImageUrl => img.startsWith('http') ? img : '$imageBaseUrl$img';
 
@@ -59,7 +69,7 @@ class AnimeItem {
   // 序列化 / 反序列化
   // ---------------------------------------------------------------------------
 
-  /// 從 API 回傳的 JSON Map 建立 AnimeItem
+  /// 從 API 的 JSON 或 SQLite 的資料列建立 AnimeItem
   factory AnimeItem.fromJson(Map<String, dynamic> json) {
     return AnimeItem(
       name: (json['name'] as String?) ?? '',
@@ -75,40 +85,8 @@ class AnimeItem {
     );
   }
 
-  /// 轉換為 JSON Map（用於分享等場景）
+  /// 轉換為 Map，用於寫入 SQLite
   Map<String, dynamic> toJson() {
-    return {
-      'name': name,
-      'date': date,
-      'time': time,
-      'carrier': carrier,
-      'season': season,
-      'originalName': originalName,
-      'img': img,
-      'description': description,
-      'official': official,
-      'pv': pv,
-    };
-  }
-
-  /// 從 SQLite 資料庫的 Map 建立 AnimeItem
-  factory AnimeItem.fromMap(Map<String, dynamic> map) {
-    return AnimeItem(
-      name: (map['name'] as String?) ?? '',
-      date: (map['date'] as String?) ?? '',
-      time: (map['time'] as String?) ?? '',
-      carrier: (map['carrier'] as String?) ?? '',
-      season: map['season']?.toString() ?? '',
-      originalName: (map['originalName'] as String?) ?? '',
-      img: (map['img'] as String?) ?? '',
-      description: (map['description'] as String?) ?? '',
-      official: map['official']?.toString() ?? '',
-      pv: map['pv'] as String?,
-    );
-  }
-
-  /// 轉換為 SQLite 資料庫 Map（用於插入或更新）
-  Map<String, dynamic> toMap() {
     return {
       'name': name,
       'date': date,

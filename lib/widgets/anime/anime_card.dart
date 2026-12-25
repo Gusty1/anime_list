@@ -1,13 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:anime_list/providers/year_month_provider.dart';
-import 'package:anime_list/providers/anime_database_provider.dart';
 import 'package:anime_list/providers/favorite_provider.dart';
 import 'package:anime_list/models/anime_item.dart';
 import 'package:anime_list/widgets/app_loading_indicator.dart';
 import 'package:anime_list/screens/anime/anime_detail_screen.dart';
-import 'package:anime_list/widgets/toast_utils.dart';
+import 'package:anime_list/widgets/favorite/toggle_favorite.dart';
 
 /// 封面圖寬度
 const double _coverWidth = 130.0;
@@ -24,8 +22,8 @@ class AnimeCard extends ConsumerStatefulWidget {
 
   /// 是否為收藏頁視圖。
   ///
-  /// `true` 時日期已包含年份（YYYY/MM/DD），不顯示「首播時間」前綴；
-  /// `false`（預設）時為列表頁格式（MM/DD），加上前綴以提示語境。
+  /// `true` 時顯示含年份的完整首播日，不加「首播時間」前綴；
+  /// `false`（預設）時頁面已標明年份，只顯示月日並加上前綴。
   final bool isFavoriteView;
 
   const AnimeCard({
@@ -39,65 +37,22 @@ class AnimeCard extends ConsumerStatefulWidget {
 }
 
 class _AnimeCardState extends ConsumerState<AnimeCard> {
-  /// 切換收藏狀態（新增或取消收藏）
-  ///
-  /// 收藏狀態由 [favoritedNamesProvider] 統一管理，
-  /// 操作完成後透過 [ref.invalidate] 通知所有相依 Widget 重建，
-  /// 不再維護本地 _favorite 欄位，消除 N+1 DB 查詢問題。
-  Future<void> _toggleFavorite() async {
-    if (!mounted) return;
-
-    final isFavorite = ref.read(favoritedNamesProvider).contains(
-      widget.animeItem.name,
-    );
-    final currentYearMonth = ref.read(yearMonthProvider);
-    final dbService = ref.read(animeDatabaseServiceProvider);
-    int result = 0;
-
-    if (isFavorite) {
-      // 目前已收藏 → 取消收藏
-      result = await dbService.deleteAnimeItemByName(widget.animeItem.name);
-    } else {
-      // 目前未收藏 → 新增收藏（加上年份前綴以利排序）
-      final year = currentYearMonth.split('.')[0];
-      final newItem = widget.animeItem.copyWith(
-        date: '$year/${widget.animeItem.date}',
-      );
-      result = await dbService.insertAnimeItem(newItem);
-    }
-
-    // result > 0：操作成功；result == 0 && !isFavorite：資料已存在（ConflictAlgorithm.ignore）
-    // 兩種情況都需要重新同步 Provider，僅操作成功時才顯示提示
-    final shouldRefresh = result > 0 || (result == 0 && !isFavorite);
-    if (shouldRefresh) {
-      // 通知收藏列表 Provider 重新載入，favoritedNamesProvider 會自動跟著更新
-      ref.invalidate(favoriteProvider);
-      if (result > 0) {
-        if (!mounted) return;
-        ToastUtils.showShortToast(context, isFavorite ? '取消收藏成功' : '收藏成功');
-      }
-    } else {
-      if (!mounted) return;
-      ToastUtils.showShortToastError(context, '發生錯誤');
-    }
-  }
-
   /// 組合日期顯示文字
   ///
   /// 列表頁（[isFavoriteView] == false）加「首播時間」前綴；
   /// 收藏頁（[isFavoriteView] == true）直接顯示完整日期，語境已明確。
   String get _dateDisplayText {
-    final date = widget.animeItem.date;
-    final time = widget.animeItem.time;
-    final prefix = widget.isFavoriteView ? '' : '首播時間: ';
-    return '$prefix$date $time';
+    final item = widget.animeItem;
+    return widget.isFavoriteView
+        ? '${item.date} ${item.time}'
+        : '首播時間: ${item.monthDay} ${item.time}';
   }
 
   @override
   Widget build(BuildContext context) {
     // 從 Provider 讀取收藏狀態，避免個別 DB 查詢
-    final isFavorite = ref.watch(favoritedNamesProvider).contains(
-      widget.animeItem.name,
+    final isFavorite = ref.watch(
+      favoriteKeysProvider.select((keys) => keys.contains(widget.animeItem.key)),
     );
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
@@ -137,6 +92,11 @@ class _AnimeCardState extends ConsumerState<AnimeCard> {
                         child: CachedNetworkImage(
                           imageUrl: widget.animeItem.fullImageUrl,
                           fit: BoxFit.cover,
+                          // 依顯示高度解碼，避免原圖佔滿圖片快取；只指定一邊才不會變形
+                          memCacheHeight:
+                              (_coverHeight *
+                                      MediaQuery.devicePixelRatioOf(context))
+                                  .round(),
                           placeholder:
                               (context, url) => const AppLoadingIndicator(),
                           errorWidget:
@@ -154,11 +114,11 @@ class _AnimeCardState extends ConsumerState<AnimeCard> {
 
                     // 收藏愛心按鈕（右上角 overlay）
                     Positioned(
-                      top: 4,
-                      right: 4,
+                      top: 0,
+                      right: 0,
                       child: _FavoriteOverlayButton(
                         isFavorite: isFavorite,
-                        onTap: _toggleFavorite,
+                        onTap: () => toggleFavorite(context, ref, widget.animeItem),
                       ),
                     ),
                   ],
@@ -274,9 +234,18 @@ class _FavoriteOverlayButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
+    return IconButton(
+      tooltip: isFavorite ? '取消收藏' : '收藏動漫',
+      onPressed: onTap,
+      // 圖示維持在封面右上角，可點範圍則為建議的 48dp
+      constraints: const BoxConstraints.tightFor(
+        width: kMinInteractiveDimension,
+        height: kMinInteractiveDimension,
+      ),
+      alignment: Alignment.topRight,
+      padding: EdgeInsets.zero,
+      icon: Container(
+        margin: const EdgeInsets.all(4),
         padding: const EdgeInsets.all(4),
         decoration: BoxDecoration(
           color: colorScheme.surface.withValues(alpha: 0.75),

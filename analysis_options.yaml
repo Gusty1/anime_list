@@ -14,6 +14,9 @@ analyzer:
     missing_return: error
     # 死碼視為警告
     dead_code: warning
+  exclude:
+    - build/**
+    - android/**
   language:
     # 啟用嚴格型別轉換（禁止隱式 dynamic → 具體型別）
     strict-casts: true
