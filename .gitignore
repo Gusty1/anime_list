@@ -386,3 +386,6 @@ lib/generated/
 
 # Flutter DevTools user configuration
 devtools_options.yaml
+
+# CodeGraph local index
+.codegraph/
